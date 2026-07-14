@@ -108,7 +108,8 @@ jobs:
               -H "X-Auth-Key: $CLOUDFLARE_API_KEY"
           }
           DB_LIST=$(list_d1)
-          echo "$DB_LIST" | jq -r '.result[]? | "\(.name)\t\(.uuid)"' 2>/dev/null | head -10 || echo "$DB_LIST"
+          echo "=== CF REST API 查询 D1 数据库结果 ==="
+          echo "$DB_LIST" | jq -r '.result[]? | "\(.name)\t\(.uuid)"' 2>/dev/null | head -10 || { echo "API 返回异常，原始输出:"; echo "$DB_LIST"; }
 
           # 按 name 精确匹配取 uuid
           get_db_id() {
@@ -249,8 +250,8 @@ jobs:
             KV_LIST_FULL=$(list_kv)
           fi
 
-          echo "=== 查询已有 KV namespace ==="
-          echo "$KV_LIST_FULL" | jq -r '.result[]? | "\(.title)\t\(.id)"' 2>/dev/null || echo "$KV_LIST_FULL"
+          echo "=== CF REST API 查询 KV namespace 结果 ==="
+          echo "$KV_LIST_FULL" | jq -r '.result[]? | "\(.title)\t\(.id)"' 2>/dev/null || { echo "API 返回异常，原始输出:"; echo "$KV_LIST_FULL"; }
 
           KV_ID=$(echo "$KV_LIST_FULL" | jq -r --arg name "$KV_NAME" '.result[]? | select(.title==$name) | .id' 2>/dev/null | head -1 || echo "")
 
@@ -347,13 +348,18 @@ jobs:
               -H "X-Auth-Email: $CLOUDFLARE_EMAIL" \
               -H "X-Auth-Key: $CLOUDFLARE_API_KEY")
             echo "Project API response: $PROJECT_DETAILS"
-            # 不同版本 API 的 subdomain 字段可能是前缀(mgrcf)或完整域名(mgrcf.pages.dev)。
-            # 统一处理：去掉末尾多余的 .pages.dev，再拼一次，杜绝 mgrcf.pages.dev.pages.dev 重复。
-            RAW_SUBDOMAIN=$(echo "$PROJECT_DETAILS" | jq -r '.result.subdomain // empty')
-            PROJECT_SUBDOMAIN=$(echo "$RAW_SUBDOMAIN" | sed -E 's#\.pages\.dev/?$##I')
+            RAW_SUBDOMAIN=$(echo "$PROJECT_DETAILS" | jq -r '.result.subdomain // empty' | tr -d '\r\n')
+            echo "RAW_SUBDOMAIN=[$RAW_SUBDOMAIN]"
+            # 统一处理：API 返回的 subdomain 可能是前缀(mgrcf)或完整域名(mgrcf.pages.dev)，
+            # 用纯 bash 字符串处理剥掉末尾的 .pages.dev（不依赖 sed/正则引擎）。
+            case "$RAW_SUBDOMAIN" in
+              *.pages.dev)  PROJECT_SUBDOMAIN="${RAW_SUBDOMAIN%.pages.dev}" ;;
+              *.pages.dev/) PROJECT_SUBDOMAIN="${RAW_SUBDOMAIN%.pages.dev/}" ;;
+              *)            PROJECT_SUBDOMAIN="$RAW_SUBDOMAIN" ;;
+            esac
           fi
 
-          # 兜底：拿不到则使用「项目名」（同样先去尾再拼接）
+          # 兜底：拿不到则使用「项目名」
           if [ -z "$PROJECT_SUBDOMAIN" ]; then
             echo "WARNING: 无法获取项目 subdomain，fallback 使用项目名"
             PROJECT_SUBDOMAIN="${{ github.event.inputs.project_name }}"
